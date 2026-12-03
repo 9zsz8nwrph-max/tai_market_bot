@@ -17,13 +17,24 @@ async function tg(env, method, body) {
   });
 }
 
+// Bỏ dấu cách / xuống dòng thừa khi dán giá trị trên điện thoại
+function clean(env) {
+  const t = (v) => (v || "").toString().trim();
+  return { TG_TOKEN: t(env.TG_TOKEN), GH_TOKEN: t(env.GH_TOKEN), CHAT_ID: t(env.CHAT_ID), WEBHOOK_SECRET: t(env.WEBHOOK_SECRET) };
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, rawEnv) {
+    const env = clean(rawEnv);
     const url = new URL(req.url);
 
     // 1 lần: đăng ký webhook cho bot radar
     if (url.pathname === "/setup") {
-      if (url.searchParams.get("key") !== env.WEBHOOK_SECRET) return new Response("sai key", { status: 403 });
+      const key = (url.searchParams.get("key") || "").trim();
+      if (!env.WEBHOOK_SECRET) return new Response("Chưa có WEBHOOK_SECRET trong Worker", { status: 403 });
+      if (key !== env.WEBHOOK_SECRET)
+        return new Response(`sai key (Worker đang lưu ${env.WEBHOOK_SECRET.length} ký tự, bắt đầu "${env.WEBHOOK_SECRET.slice(0, 3)}")`, {
+          status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
       const r = await tg(env, "setWebhook", {
         url: `${url.origin}/hook`,
         secret_token: env.WEBHOOK_SECRET,
