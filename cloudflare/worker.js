@@ -1,4 +1,5 @@
 // Cloudflare Worker: nhận lệnh Telegram cho bot radar → bấm chạy GitHub Actions (analyze-on-demand).
+// (v1.0 — triển khai tự động từ GitHub qua Workers Builds)
 // Biến bí mật cần đặt trong Worker (Settings → Variables and Secrets):
 //   TG_TOKEN        token bot radar (@tai_market_bot)
 //   GH_TOKEN        GitHub fine-grained token, chỉ repo tai_market_bot, quyền Contents: Read and write
