@@ -1,0 +1,24 @@
+name: market-bot
+on:
+  schedule:
+    - cron: "50 6 * * 1-5"      # 15:50 JST: báo cáo sau giờ đóng cửa sàn Tokyo
+    - cron: "15 2,4 * * 1-5"    # 11:15 và 13:15 JST: chỉ báo khi có tín hiệu
+  workflow_dispatch: {}          # bấm chạy tay để thử
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - name: Chạy bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ github.event.schedule }}" = "50 6 * * 1-5" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python monitor.py report
+          else
+            python monitor.py alert
+          fi

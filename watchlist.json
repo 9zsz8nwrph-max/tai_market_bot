@@ -1,0 +1,11 @@
+{
+  "symbols": [
+    {"ticker": "1605.T", "name": "INPEX"},
+    {"ticker": "CL=F", "name": "WTI"},
+    {"ticker": "BZ=F", "name": "Brent"}
+  ],
+  "chart_for": ["1605.T"],
+  "price_change_pct": 3.0,
+  "volume_ratio": 1.5,
+  "kairi_pct": 7.0
+}

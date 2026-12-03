@@ -1,0 +1,273 @@
+{
+  "watchlist": {
+    "JP": {
+      "1801.T": "大成建設",
+      "1802.T": "大林組",
+      "1803.T": "清水建設",
+      "1925.T": "大和ハウス工業",
+      "1928.T": "積水ハウス",
+      "1812.T": "鹿島建設",
+      "2002.T": "日清製粉グループ本社",
+      "2282.T": "日本ハム",
+      "9022.T": "東海旅客鉄道",
+      "9005.T": "東急",
+      "8830.T": "住友不動産",
+      "8604.T": "野村ホールディングス",
+      "8309.T": "三井住友トラストグループ",
+      "5021.T": "コスモエネルギーHD",
+      "8174.T": "日本瓦斯",
+      "6998.T": "日本タングステン",
+      "7951.T": "ヤマハ",
+      "7532.T": "パン・パシフィックHD",
+      "7261.T": "マツダ",
+      "3231.T": "野村不動産HD",
+      "8508.T": "Jトラスト",
+      "6269.T": "三井海洋開発",
+      "3042.T": "セキュアヴェイル",
+      "6999.T": "KOA",
+      "5724.T": "アサカ理研",
+      "338A.T": "ZENMUTECH",
+      "2768.T": "双日",
+      "1963.T": "日揮HD",
+      "3289.T": "東急不動産HD",
+      "3659.T": "ネクソン",
+      "3697.T": "SHIFT",
+      "3861.T": "王子HD",
+      "4043.T": "トクヤマ",
+      "4061.T": "デンカ",
+      "4151.T": "協和キリン",
+      "4183.T": "三井化学",
+      "4385.T": "メルカリ",
+      "4689.T": "LINEヤフー",
+      "4755.T": "楽天グループ",
+      "4751.T": "サイバーエージェント",
+      "3436.T": "SUMCO",
+      "4063.T": "信越化学工業",
+      "3086.T": "J.フロントリテイリング",
+      "5401.T": "日本製鉄",
+      "1515.T": "日鉄鉱業",
+      "4028.T": "石原産業",
+      "8801.T": "三井不動産",
+      "1808.T": "長谷工コーポレーション",
+      "2269.T": "明治HD",
+      "2501.T": "サッポロHD",
+      "2502.T": "アサヒグループHD",
+      "2503.T": "キリンHD",
+      "1332.T": "ニッスイ",
+      "7013.T": "IHI",
+      "1458.T": "楽天ETF-日経レバレッジ",
+      "2033.T": "NNKOSPIブル(ETN)",
+      "8237.T": "松屋",
+      "6613.T": "QDレーザ",
+      "9984.T": "ソフトバンクグループ",
+      "5838.T": "楽天銀行",
+      "8303.T": "SBI新生銀行",
+      "6902.T": "デンソー",
+      "1605.T": "INPEX",
+      "5020.T": "ENEOSホールディングス",
+      "9503.T": "関西電力",
+      "9501.T": "東京電力HD",
+      "1662.T": "石油資源開発",
+      "6752.T": "パナソニックHD",
+      "5711.T": "三菱マテリアル",
+      "5706.T": "三井金属",
+      "5713.T": "住友金属鉱山",
+      "5016.T": "JX金属",
+      "3399.T": "丸千代山岡家",
+      "7203.T": "トヨタ自動車",
+      "7267.T": "本田技研工業",
+      "6501.T": "日立製作所",
+      "1615.T": "NF銀行業(ETF)",
+      "9432.T": "NTT",
+      "2646.T": "GXメタルビジ日株(ETF)",
+      "8035.T": "東京エレクトロン",
+      "6857.T": "アドバンテスト",
+      "285A.T": "キオクシアHD",
+      "9697.T": "カプコン",
+      "8267.T": "イオン",
+      "5019.T": "出光興産"
+    },
+    "US": {
+      "NVDA": "NVIDIA",
+      "TSLA": "Tesla",
+      "ANT": "Anthropic",
+      "SPCX": "SpaceX",
+      "META": "Meta (F)",
+      "AAPL": "Apple (A)",
+      "AMZN": "Amazon (A)",
+      "NFLX": "Netflix (N)",
+      "GOOGL": "Alphabet (G)",
+      "TQQQ": "ProShares UltraPro QQQ (3x)",
+      "SOXL": "Direxion Semiconductor Bull (3x)",
+      "XLE": "Energy Select Sector SPDR",
+      "CVX": "Chevron",
+      "XOM": "Exxon Mobil",
+      "COP": "ConocoPhillips",
+      "DVN": "Devon Energy",
+      "INTC": "Intel",
+      "AMD": "AMD",
+      "LMT": "Lockheed Martin",
+      "NKE": "Nike",
+      "SNDK": "Sandisk",
+      "RKLB": "Rocket Lab",
+      "VDE": "Vanguard Energy ETF",
+      "URA": "Global X Uranium ETF",
+      "ITA": "iShares US Aerospace & Defense ETF",
+      "SLV": "iShares Silver Trust",
+      "COPX": "Global X Copper Miners ETF",
+      "XLV": "Health Care Select SPDR"
+    },
+    "CMDTY": {
+      "GC=F": "金 Gold",
+      "SI=F": "銀 Silver"
+    }
+  },
+  "rci_oversold": -80,
+  "max_extension_pct": 10,
+  "breakout_vr": 1.5,
+  "bb_width_lookback": 120,
+  "swing_k": 3,
+  "structure_lookback": 120,
+  "sl_atr_buffer": 0.5,
+  "max_risk_pct": 10,
+  "min_rr": 2.0,
+  "score_change_alert": 10,
+  "summary_top": 10,
+  "alert_cooldown_days": 7,
+  "pattern": {
+    "rci_short": 9,
+    "rci_long": 13,
+    "rci_level": -80,
+    "window": 5,
+    "touch_tol_pct": 1.5,
+    "trend_mas": [
+      "MA25",
+      "MA75",
+      "MA200"
+    ],
+    "slope_bars": 10,
+    "cross_gap_pct": 1.0,
+    "min_rr": 1.5,
+    "hold_atr": 1.0
+  },
+  "markets": {
+    "JP": {
+      "index": "^N225",
+      "index_name": "Nikkei 225",
+      "lot": 100,
+      "risk_capital": 10000,
+      "cur": "¥",
+      "nd": 0,
+      "filters": {
+        "min_price": 100,
+        "min_avg_volume": 50000,
+        "min_avg_value_yen": 30000000,
+        "min_bars": 200
+      }
+    },
+    "US": {
+      "index": "^GSPC",
+      "index_name": "S&P 500",
+      "lot": 1,
+      "risk_capital": 70,
+      "cur": "$",
+      "nd": 2,
+      "filters": {
+        "min_price": 5,
+        "min_avg_volume": 300000,
+        "min_avg_value_yen": 20000000,
+        "min_bars": 200
+      }
+    },
+    "CMDTY": {
+      "index": null,
+      "index_name": "-",
+      "lot": 1,
+      "risk_capital": 70,
+      "cur": "$",
+      "nd": 2,
+      "filters": {
+        "min_price": 0,
+        "min_avg_volume": 0,
+        "min_avg_value_yen": 0,
+        "min_bars": 200
+      }
+    }
+  },
+  "positions_min_bars": 80,
+  "positions": {},
+  "leveraged": [
+    "1458.T",
+    "2033.T",
+    "SOXL",
+    "TQQQ"
+  ],
+  "plan_min_rr": 1.5,
+  "main_bot_min_level": 6,
+  "news_terms": {
+    "_note": "Từ khóa tìm tin tiếng Anh cho mã Mỹ. ETF không có ở đây thì không tìm tin theo mã.",
+    "NVDA": [
+      "Nvidia"
+    ],
+    "TSLA": [
+      "Tesla"
+    ],
+    "ANT": [
+      "Anthropic"
+    ],
+    "SPCX": [
+      "SpaceX",
+      "Starlink"
+    ],
+    "META": [
+      "Meta Platforms",
+      "Zuckerberg"
+    ],
+    "AAPL": [
+      "Apple"
+    ],
+    "AMZN": [
+      "Amazon",
+      "AWS"
+    ],
+    "NFLX": [
+      "Netflix"
+    ],
+    "GOOGL": [
+      "Alphabet",
+      "Google",
+      "Waymo"
+    ],
+    "CVX": [
+      "Chevron"
+    ],
+    "XOM": [
+      "Exxon"
+    ],
+    "COP": [
+      "ConocoPhillips"
+    ],
+    "DVN": [
+      "Devon Energy"
+    ],
+    "INTC": [
+      "Intel"
+    ],
+    "AMD": [
+      "AMD"
+    ],
+    "LMT": [
+      "Lockheed Martin"
+    ],
+    "NKE": [
+      "Nike"
+    ],
+    "SNDK": [
+      "Sandisk"
+    ],
+    "RKLB": [
+      "Rocket Lab"
+    ]
+  },
+  "_positions_note": "Danh mục thật được mã hoá trong positions.sealed (chỉ GitHub Actions mở được)."
+}

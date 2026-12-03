@@ -1,0 +1,48 @@
+name: analyze-on-demand
+# Nhận lệnh /a từ Telegram (qua Cloudflare Worker → repository_dispatch) và trả lời trong bot radar.
+on:
+  repository_dispatch:
+    types: [analyze]
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "Lệnh, ví dụ: /a 1605  hoặc  /a 1605 1662 5020"
+        default: "/a 1605"
+      preview:
+        description: "Chạy thử (chỉ in log, không gửi Telegram)"
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: analyze
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: radar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install yfinance pandas numpy requests jpholiday holidays pynacl
+      - name: Phân tích
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          POSITIONS_JSON: ${{ secrets.POSITIONS_JSON }}
+          STATE_KEY: ${{ secrets.TELEGRAM_TOKEN }}
+          TEXT: ${{ github.event.client_payload.text || github.event.inputs.text }}
+          CHAT: ${{ github.event.client_payload.chat_id }}
+          PREVIEW: ${{ github.event.inputs.preview }}
+        run: |
+          if [ "$PREVIEW" = "true" ]; then unset TELEGRAM_TOKEN; fi
+          python analyze.py "$TEXT" "$CHAT"
+      - name: Lưu bộ nhớ ngành (sectors.json)
+        run: |
+          git config user.name "radar-bot"
+          git config user.email "radar-bot@users.noreply.github.com"
+          git add sectors.json 2>/dev/null || exit 0
+          git diff --cached --quiet || (git commit -m "analyze: cập nhật ngành" && git pull --rebase -q && git push)

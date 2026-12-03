@@ -1,0 +1,39 @@
+name: ai-report
+# Claude (tác vụ định kỳ 07:00 / 12:00 / 19:00) gửi bản phân tích qua repository_dispatch → bot tin tức.
+on:
+  repository_dispatch:
+    types: [report]
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "Nội dung gửi"
+        default: "test"
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gửi bot tin tức
+        env:
+          TOK: ${{ secrets.NEWS_TELEGRAM_TOKEN || secrets.TAI_NEWS_RADAR_BOT || secrets.TELEGRAM_TOKEN }}
+          CHAT: ${{ secrets.NEWS_TELEGRAM_CHAT_ID || secrets.TELEGRAM_CHAT_ID }}
+          TEXT: ${{ github.event.client_payload.text || github.event.inputs.text }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+          tok, chat, text = os.environ["TOK"], os.environ["CHAT"], os.environ["TEXT"]
+          parts, cur = [], ""
+          for line in text.split("\n"):  # Telegram tối đa 4096 ký tự/tin
+              if len(cur) + len(line) + 1 > 3900:
+                  parts.append(cur); cur = ""
+              cur += line + "\n"
+          parts.append(cur)
+          for p in parts:
+              if not p.strip():
+                  continue
+              req = urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage",
+                                           data=json.dumps({"chat_id": chat, "text": p}).encode(),
+                                           headers={"content-type": "application/json"})
+              print("Telegram:", urllib.request.urlopen(req).status)
+          PY
