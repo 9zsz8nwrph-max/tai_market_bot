@@ -63,5 +63,6 @@ jobs:
         run: |
           git config user.name "radar-bot"
           git config user.email "radar-bot@users.noreply.github.com"
-          git add -A -- state.enc state.json
+          git add state.enc
+          git ls-files --error-unmatch state.json >/dev/null 2>&1 && git rm -q --cached state.json || true
           git diff --cached --quiet || (git commit -m "radar: update state" && git pull --rebase -q && git push)
