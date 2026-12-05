@@ -3,15 +3,17 @@ on:
   schedule:
     - cron: "15 23 * * 0-4"   # 08:15 JST T2–T6: trước giờ mở cửa Nhật
     - cron: "35 2 * * 1-5"    # 11:35 JST: nghỉ trưa Nhật (tổng kết phiên sáng + tin tức)
-    - cron: "0 7 * * 1-5"     # 16:00 JST: sau giờ đóng cửa Nhật (quét + báo cáo)
+    - cron: "3 7 * * 1-5"     # 16:03 JST: sau giờ đóng cửa Nhật (quét + báo cáo) — tránh phút :00 GitHub hay dồn/bỏ
     - cron: "50 13 * * 1-5"   # 22:50 JST (mùa đông Mỹ): trước giờ mở cửa Mỹ
     - cron: "50 12 * * 1-5"   # 21:50 JST (mùa hè Mỹ)
     - cron: "30 21 * * 1-5"   # 06:30 JST (mùa đông Mỹ): sau giờ đóng cửa Mỹ
     - cron: "30 20 * * 1-5"   # 05:30 JST (mùa hè Mỹ)
-    - cron: "10,40 0-6 * * 1-5"   # 9:10–15:40 JST: báo động giá + tin tức ảnh hưởng (mã Nhật), 30 phút/lần
+    - cron: "10,40 0-6 * * 1-5"   # 9:10–15:40 JST: báo động giá + tin tức ảnh hưởng (mã Nhật) + tin thế giới, 30 phút/lần
     - cron: "10,40 13-20 * * 1-5" # phiên Mỹ (tự bỏ qua ngoài giờ): báo động giá + tin tức (mã Mỹ)
-    - cron: "0 1 * * 6"           # 10:00 JST thứ Bảy: tổng kết tuần + chấm điểm + kiểm tra lịch sử
-    - cron: "25,55 * * * *"       # 24/7: quét tin thế giới + tin mã (30 phút/lần, cả cuối tuần)
+    - cron: "7 1 * * 6"           # 10:07 JST thứ Bảy: tổng kết tuần + chấm điểm + kiểm tra lịch sử
+    # quét tin ngoài phiên (trong phiên thì lượt watch đã quét tin + tin thế giới). Mỗi lượt cũng CHẠY BÙ mốc chính bị GitHub bỏ/trễ.
+    - cron: "25 7-12,21-23 * * 1-5"  # 16:25–21:25 và 06:25–08:25 JST ngày thường, 1 giờ/lần
+    - cron: "25 * * * 0,6"           # cuối tuần (giờ UTC T7, CN): 1 giờ/lần
   workflow_dispatch:
     inputs:
       mode:
@@ -45,15 +47,15 @@ jobs:
           case "${{ github.event.schedule }}" in
             "15 23 * * 0-4") MODE="brief jp-pre" ;;
             "35 2 * * 1-5")  MODE="brief jp-mid" ;;
-            "0 7 * * 1-5")   MODE="close JP" ;;
+            "3 7 * * 1-5")   MODE="close JP" ;;
             "50 13 * * 1-5") MODE="brief us-pre-winter" ;;
             "50 12 * * 1-5") MODE="brief us-pre-summer" ;;
             "30 21 * * 1-5") MODE="close us-close-winter" ;;
             "30 20 * * 1-5") MODE="close us-close-summer" ;;
             "10,40 0-6 * * 1-5")   MODE="watch JP" ;;
             "10,40 13-20 * * 1-5") MODE="watch US" ;;
-            "0 1 * * 6")           MODE="weekly" ;;
-            "25,55 * * * *") MODE="news gap" ;;
+            "7 1 * * 6")           MODE="weekly" ;;
+            "25 7-12,21-23 * * 1-5"|"25 * * * 0,6") MODE="news gap" ;;
             *)               MODE="${{ github.event.inputs.mode }}" ;;
           esac
           # "preview ..." = chạy thử, chỉ in ra log, KHÔNG gửi Telegram

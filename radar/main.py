@@ -30,12 +30,29 @@ def market_of(code):
 # ---------- data_provider ----------
 def fetch_all(tickers, period="2y"):
     import yfinance as yf
+    tickers = list(tickers)
     raw = yf.download(tickers, period=period, interval="1d", auto_adjust=False,
                       group_by="ticker", threads=True, progress=False)
+    out = _parse(raw, tickers, quiet=True)
+    # tải song song đôi khi rớt mã ("database is locked") → tải lại từng mã bị thiếu, tuần tự
+    miss = [t for t in tickers if t not in out]
+    for t in miss:
+        try:
+            one = yf.download([t], period=period, interval="1d", auto_adjust=False,
+                              group_by="ticker", threads=False, progress=False)
+            out.update(_parse(one, [t]))
+        except Exception as e:
+            print(f"{t}: không có dữ liệu ({str(e)[:80]})")
+    if miss:
+        print(f"tải lại {len(miss)} mã bị rớt: {', '.join(miss)} → còn thiếu: {', '.join(t for t in miss if t not in out) or 'không'}")
+    return out
+
+
+def _parse(raw, tickers, quiet=False):
     out = {}
     for t in tickers:
         try:
-            df = raw[t] if len(tickers) > 1 else raw
+            df = raw[t] if t in getattr(raw.columns, "levels", [[]])[0] else raw
             df = df.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
             df.index = pd.to_datetime(df.index).tz_localize(None)
             # Chỉ số (^), tỷ giá (=X), hợp đồng tương lai (=F) thường báo khối lượng = 0 trong phiên:
@@ -44,8 +61,11 @@ def fetch_all(tickers, period="2y"):
                 out[t] = df.fillna({"volume": 0})
             else:
                 out[t] = df[df.volume.fillna(1) > 0]  # chỉ bỏ ngày không giao dịch (volume = 0)
+            if out[t].empty:
+                del out[t]
         except Exception as e:
-            print(f"{t}: không có dữ liệu ({e})")
+            if not quiet:
+                print(f"{t}: không có dữ liệu ({e})")
     return out
 
 
@@ -73,6 +93,7 @@ def save_state(s):
 
 
 # ---------- telegram ----------
+SENT = {"ok": 0, "fail": 0}  # đếm tin đã gửi (log chỉ in số, không in nội dung)
 NIGHT = False  # tin ban đêm gửi im lặng (không chuông)
 
 
@@ -103,7 +124,10 @@ def send(text, ring=False, bot="main"):
                           data={"chat_id": chat, "text": text[i:i + 3900],
                                 "disable_notification": "true" if (NIGHT and not ring) else "false"}, timeout=30)
         if not r.ok:
+            SENT["fail"] += 1
             print("Telegram lỗi:", r.status_code, r.text)
+        else:
+            SENT["ok"] += 1
 
 
 def fmt(x, nd=0):
@@ -500,22 +524,93 @@ def load(tickers):
     return fetch_all(sorted(set(tickers)))
 
 
+# ---------- mốc chính + chạy bù ----------
+# GitHub hay trễ/bỏ lịch cron (đo 04/12: bỏ ~60%, trễ tới 1–2 giờ). Mỗi lượt watch / news gap kiểm tra:
+# mốc chính nào đã quá giờ (+ CATCHUP_GRACE phút) mà hôm nay chưa chạy → chạy bù ngay.
+# Lượt cron thật đến muộn sau đó sẽ thấy "đã chạy" và bỏ qua → không gửi trùng.
+CATCHUP_GRACE = 20  # phút
+
+
+def key_slots(now):
+    """[(mode, slot, giờ hẹn, hạn chót chạy bù, có phiên không)] của ngày JST hiện tại."""
+    day, wd = now.date(), now.weekday()
+    at = lambda h, m: dt.datetime.combine(day, dt.time(h, m), JST)
+    season = "summer" if us_is_dst() else "winter"
+    us_shift = 1 if season == "summer" else 0  # mùa hè Mỹ: các mốc Mỹ sớm hơn 1 giờ
+    jp_ok = not jp_holiday(day)
+    return [
+        ("brief", "jp-pre", at(8, 15), at(10, 0), jp_ok),
+        ("brief", "jp-mid", at(11, 35), at(13, 0), jp_ok),
+        ("close", "JP", at(16, 0), at(21, 0), jp_ok),
+        ("brief", f"us-pre-{season}", at(22 - us_shift, 50), at(23, 59), wd <= 4 and not us_holiday(day)),
+        ("close", f"us-close-{season}", at(6 - us_shift, 30), at(11, 0),
+         1 <= wd <= 5 and not us_holiday(day - dt.timedelta(days=1))),
+    ]
+
+
+def slot_key(mode, slot):
+    return f"{mode} {slot.replace('-winter', '').replace('-summer', '')}"
+
+
+def slot_day(slot, now):
+    """Ngày của mốc. Bản tin trước giờ Mỹ (22:50) mà cron trễ qua nửa đêm vẫn tính cho hôm trước."""
+    return (now - dt.timedelta(days=1)).date() if slot.startswith("us-pre") and now.hour < 12 else now.date()
+
+
+def slot_done(mode, slot, now):
+    return load_state().get("_meta", {}).get("slots", {}).get(slot_key(mode, slot)) == str(slot_day(slot, now))
+
+
+def mark_slot(mode, slot, now):
+    if not os.getenv("TELEGRAM_TOKEN", "").strip():  # chạy thử (không gửi) thì không đánh dấu
+        return
+    s = load_state()
+    s.setdefault("_meta", {}).setdefault("slots", {})[slot_key(mode, slot)] = str(slot_day(slot, now))
+    save_state(s)
+
+
+def catch_up(now):
+    for mode, slot, due, deadline, open_ in key_slots(now):
+        if open_ and due + dt.timedelta(minutes=CATCHUP_GRACE) <= now <= deadline and not slot_done(mode, slot, now):
+            print(f"⏪ CHẠY BÙ: {mode} {slot} (hẹn {due:%H:%M}, cron chưa chạy)")
+            try:
+                dispatch(mode, slot, now, [mode, slot])
+            except Exception as e:  # lỗi chạy bù không được làm hỏng lượt watch/news hiện tại
+                import traceback
+                traceback.print_exc()
+                print(f"chạy bù lỗi: {mode} {slot}: {e}")
+
+
 def main():
-    global NIGHT
-    import briefing as B
     args = [a for a in sys.argv[1:] if not a.startswith("--") and not a.endswith(".pkl")]
     mode = args[0] if args else "summary"
     slot = args[1] if len(args) > 1 else ""
     now = dt.datetime.now(JST)
+    print(f"▶ MODE={mode} {slot} · {now:%Y-%m-%d %H:%M} JST · sự kiện={os.getenv('GITHUB_EVENT_NAME', 'tay')}")
+    if not OFFLINE and (mode == "watch" or (mode == "news" and slot == "gap")):
+        catch_up(now)
+    dispatch(mode, slot, now, args)
+    print(f"■ xong · đã gửi {SENT['ok']} tin" + (f" · lỗi gửi {SENT['fail']}" if SENT["fail"] else ""))
+
+
+def dispatch(mode, slot, now, args):
+    global NIGHT
+    import briefing as B
+    NIGHT = False
+    # mốc chính do cron đến muộn mà đã được chạy bù rồi → bỏ qua để không gửi trùng
+    if mode in ("brief", "close") and os.getenv("GITHUB_EVENT_NAME") == "schedule" and not OFFLINE \
+            and slot_done(mode, slot, now):
+        print(f"{mode} {slot}: hôm nay đã chạy (chạy bù) → bỏ qua."); return
     # mùa hè/đông của Mỹ: mỗi lịch Mỹ có 2 giờ chạy, chỉ giờ đúng mùa mới làm việc
     if slot.endswith("-summer") and not us_is_dst() or slot.endswith("-winter") and us_is_dst():
         print("Không đúng mùa giờ Mỹ, bỏ qua."); return
     if slot.startswith("us"):
         NIGHT = True
     if not OFFLINE:
-        if slot in ("jp-pre", "jp-mid", "JP") and jp_holiday(now.date()):
+        # watch JP ngày lễ: không return, để market_open() chuyển sang "chỉ quét tin" (giờ news gap không chạy ban ngày)
+        if slot in ("jp-pre", "jp-mid", "JP") and mode != "watch" and jp_holiday(now.date()):
             print("Sàn Nhật nghỉ hôm nay."); return
-        us_day = now.date() if slot.startswith("us-pre") else (now - dt.timedelta(days=1)).date()
+        us_day = slot_day(slot, now) if slot.startswith("us-pre") else (now - dt.timedelta(days=1)).date()
         if slot.startswith("us") and us_holiday(us_day):
             print("Sàn Mỹ nghỉ."); return
     if mode == "watch":
@@ -523,7 +618,7 @@ def main():
         market = slot.upper()
         if not OFFLINE and not market_open(market, now):
             print(f"{market}: ngoài giờ giao dịch → chỉ quét tin.")
-            push_news(["US", "JP"] if market == "US" else ["JP", "US"])
+            push_news(["US", "JP"] if market == "US" else ["JP", "US"], world=True)
             return
         NIGHT = market == "US"
         state = load_state()
@@ -535,7 +630,7 @@ def main():
             send(msg, ring=ring)
         save_state(state)
         # phiên Nhật (ban ngày ở Nhật) quét luôn tin Mỹ để không lọt tin ra ngoài phiên Mỹ
-        push_news(["JP", "US"] if market == "JP" else ["US"])
+        push_news(["JP", "US"] if market == "JP" else ["US"], world=True)  # tin thế giới: lịch news gap đã thưa lại
         return
     if mode == "analyze":  # chạy tay: python main.py analyze 1605 1662
         import analyze as A
@@ -569,6 +664,7 @@ def main():
             t = ["ES=F", "NQ=F", "^N225", "JPY=X", "CL=F", "BZ=F", "GC=F"] + [c for c in CFG["positions"] if not c.endswith(".T")]
             send(B.premarket_us(CFG, load(t), load_state()))
             push_news(["US", "JP"], catchup=True, tdnet_hours=8)
+        mark_slot(mode, slot, now)
         return
     markets = {"JP": ["JP"], "us-close-winter": ["US", "CMDTY"], "us-close-summer": ["US", "CMDTY"]}.get(slot) or \
         ([slot.upper()] if slot else list(CFG["watchlist"]))
@@ -583,6 +679,8 @@ def main():
             push_news(["JP", "US"])
         else:
             push_news(["US"], catchup=True)  # 06:30: tin ra lúc/sau giờ đóng cửa Mỹ
+        if slot in ("JP", "us-close-winter", "us-close-summer"):
+            mark_slot(mode, slot, now)
     else:
         run(mode, markets, data)
 

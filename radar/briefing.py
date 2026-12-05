@@ -33,20 +33,33 @@ def line(name, df, nd=2):
 
 
 # ---------- dịch tiêu đề sang tiếng Việt (Google Translate web, miễn phí; lỗi thì giữ nguyên bản gốc) ----------
+_TR_BLOCKED = False  # Google chặn (429) → bỏ dịch trong phần còn lại của lần chạy, không gọi dồn thêm
+
+
 def translate_vi(titles, src="ja"):
-    if not titles:
+    global _TR_BLOCKED
+    if not titles or _TR_BLOCKED:
         return titles
-    try:
-        import requests
-        joined = "\n".join(titles)
-        r = requests.get("https://translate.googleapis.com/translate_a/single",
-                         params={"client": "gtx", "sl": src, "tl": "vi", "dt": "t", "q": joined}, timeout=15)
-        r.raise_for_status()
-        out = "".join(seg[0] for seg in r.json()[0] if seg and seg[0]).split("\n")
-        return [o.strip() or t for o, t in zip(out, titles)] if len(out) == len(titles) else titles
-    except Exception as e:
-        print("dịch lỗi:", e)
-        return titles
+    import requests, time
+    joined = "\n".join(titles)
+    for attempt in range(2):  # 429 thường hết sau vài giây → thử lại 1 lần
+        try:
+            r = requests.get("https://translate.googleapis.com/translate_a/single",
+                             params={"client": "gtx", "sl": src, "tl": "vi", "dt": "t", "q": joined}, timeout=15)
+            if r.status_code == 429 and attempt == 0:
+                time.sleep(5)
+                continue
+            r.raise_for_status()
+            out = "".join(seg[0] for seg in r.json()[0] if seg and seg[0]).split("\n")
+            return [o.strip() or t for o, t in zip(out, titles)] if len(out) == len(titles) else titles
+        except Exception as e:
+            if getattr(getattr(e, "response", None), "status_code", None) == 429:
+                _TR_BLOCKED = True
+                print("dịch lỗi: Google chặn tạm (429) → giữ nguyên bản gốc cho phần còn lại của lượt này")
+            else:
+                print("dịch lỗi:", str(e)[:120])
+            return titles
+    return titles
 
 
 # ---------- tin tức: Google News RSS (miễn phí, không cần khóa API) ----------
@@ -152,6 +165,10 @@ def when_text(title):
     return f"{j:%H:%M} JST {j.day}/{j.month} ({e:%H:%M} ET)"
 
 
+_NEWS_FAILS = 0
+NEWS_FAIL_LIMIT = 3
+
+
 def fetch_news(q, hours, fetch=None, lang="ja", trusted_only=False):
     """Google News RSS. lang="ja": bản Nhật (như cũ). lang="en": bản Mỹ tiếng Anh.
     trusted_only: chỉ giữ tin từ TRUSTED_EN."""
@@ -163,6 +180,9 @@ def fetch_news(q, hours, fetch=None, lang="ja", trusted_only=False):
     url = "https://news.google.com/rss/search?q=" + urllib.parse.quote(q) + loc
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)
     import time
+    global _NEWS_FAILS
+    if _NEWS_FAILS >= NEWS_FAIL_LIMIT:  # Google News đang chặn → bỏ qua, lượt sau quét lại (đã có chống trùng)
+        return []
     root = None
     for attempt in range(2):  # Google đôi khi chặn tạm khi gọi dồn dập → nghỉ rồi thử lại 1 lần
         time.sleep(0.4 if attempt == 0 else 3)
@@ -172,8 +192,12 @@ def fetch_news(q, hours, fetch=None, lang="ja", trusted_only=False):
         except Exception as e:
             err = e
     if root is None:
-        print("news lỗi:", q[:60], err)
+        _NEWS_FAILS += 1
+        print("news lỗi:", q[:60], str(err)[:80])
+        if _NEWS_FAILS == NEWS_FAIL_LIMIT:
+            print(f"news: {NEWS_FAIL_LIMIT} lỗi liên tiếp → Google News đang chặn, dừng tìm tin trong lượt này")
         return []
+    _NEWS_FAILS = 0
     out = []
     for it in root.iter("item"):
         title = (it.findtext("title") or "").strip()
