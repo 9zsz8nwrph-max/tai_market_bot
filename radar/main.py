@@ -570,6 +570,15 @@ def mark_slot(mode, slot, now):
 
 
 def catch_up(now):
+    st = load_state()
+    if "slots" not in st.get("_meta", {}):
+        # lần đầu có tính năng này: chưa biết hôm nay mốc nào đã chạy → coi các mốc đã qua giờ là xong, tránh gửi trùng
+        if os.getenv("TELEGRAM_TOKEN", "").strip():
+            st.setdefault("_meta", {})["slots"] = {slot_key(m, s): str(slot_day(s, now))
+                                                   for m, s, due, _, _ in key_slots(now) if due <= now}
+            save_state(st)
+            print("chạy bù: khởi tạo, coi các mốc đã qua hôm nay là đã chạy")
+        return
     for mode, slot, due, deadline, open_ in key_slots(now):
         if open_ and due + dt.timedelta(minutes=CATCHUP_GRACE) <= now <= deadline and not slot_done(mode, slot, now):
             print(f"⏪ CHẠY BÙ: {mode} {slot} (hẹn {due:%H:%M}, cron chưa chạy)")
