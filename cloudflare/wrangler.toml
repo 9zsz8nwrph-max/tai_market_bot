@@ -4,3 +4,11 @@ name = "tai-radar"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+
+# Nhật ký Worker (Workers Logs) để dò lỗi khi /a không trả lời
+[observability]
+enabled = true
+
+# Canh gác: 10:15–23:15 JST thứ Hai–thứ Sáu, mỗi giờ (giờ UTC)
+[triggers]
+crons = ["15 1-14 * * 1-5"]
