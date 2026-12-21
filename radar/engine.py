@@ -74,7 +74,7 @@ def cross_dn(a, b, within=1):
 
 
 # ---------------- score (100) ----------------
-def score(d: pd.DataFrame, st: dict, regime: str, cfg: dict):
+def score_v1(d: pd.DataFrame, st: dict, regime: str, cfg: dict):
     L, P = d.iloc[-1], d.iloc[-2]
     ob = cfg["rci_oversold"]
     pts, why = {}, []
@@ -135,6 +135,106 @@ def score(d: pd.DataFrame, st: dict, regime: str, cfg: dict):
     return total, pts, why
 
 
+def ext_limit(L, cfg):
+    """Giới hạn 'giá xa MA25' theo biến động của chính mã: 4 × ATR%, trong khoảng 5–20%.
+    (cfg max_extension_pct chỉ dùng khi thiếu ATR)."""
+    if pd.isna(L.ATR) or not L.close:
+        return cfg["max_extension_pct"]
+    return float(min(20.0, max(5.0, 4 * L.ATR / L.close * 100)))
+
+
+def adx_factor(L):
+    """Chế độ thị trường của mã theo ADX: xu hướng giảm mạnh (ADX>25, -DI>+DI) → tín hiệu đảo chiều kém tin (×0.6);
+    ADX 20–25 → ×0.8; ADX<20 (đi ngang) hoặc xu hướng tăng → giữ nguyên."""
+    if pd.isna(L.ADX) or L.PDI >= L.MDI:
+        return 1.0, None
+    if L.ADX > 25:
+        return 0.6, f"ADX {L.ADX:.0f} > 25, xu hướng giảm mạnh → hạ 40% điểm đảo chiều"
+    if L.ADX >= 20:
+        return 0.8, f"ADX {L.ADX:.0f} (20–25) → hạ 20% điểm đảo chiều"
+    return 1.0, None
+
+
+def score(d: pd.DataFrame, st: dict, regime: str, cfg: dict):
+    """Điểm radar v2 (0–100), chia 4 nhóm để không đếm trùng 1 tín hiệu:
+    XU HƯỚNG 35 (MA, cấu trúc, DMI) · ĐỘNG LƯỢNG 30 (RCI) · BIẾN ĐỘNG 15 (Bollinger, quét đáy) · KHỐI LƯỢNG 15 · thị trường 5.
+    Quá bán chỉ được nửa điểm nếu chưa có cú kích hoạt (RCI9 cắt lên khỏi -80 / đóng cửa quay lại trên dải dưới BB).
+    Điểm đảo chiều (động lượng + biến động) nhân hệ số ADX. Điểm cao = nhiều dấu hiệu cùng lúc, KHÔNG phải xác suất thắng."""
+    if cfg.get("score_version", 2) == 1:
+        return score_v1(d, st, regime, cfg)
+    L, P = d.iloc[-1], d.iloc[-2]
+    ob = cfg["rci_oversold"]
+    pts, why = {}, []
+
+    def add(group, p, reason, cap):
+        cur = pts.get(group, 0)
+        gain = min(p, cap - cur)
+        if gain > 0:
+            pts[group] = cur + gain
+            why.append(reason)
+
+    atr_ = L.ATR
+    # ---- ĐỘNG LƯỢNG (RCI) — 30 ----
+    trig_rci = bool(((d.RCI9.shift(1) <= ob) & (d.RCI9 > ob)).tail(3).any())   # RCI9 vừa cắt lên khỏi -80
+    trig_bb = bool((d.close < d.BB_LO).tail(5).any() and L.close > L.BB_LO and L.close > P.close)
+    trigger = trig_rci or trig_bb
+    both_low = bool(((d.RCI9 <= ob) & (d.RCI26 <= ob)).tail(5).any())
+    any_low = bool(((d.RCI9 <= ob) | (d.RCI26 <= ob)).tail(5).any())
+    if any_low:  # 1 trạng thái "quá bán" chỉ tính 1 lần (không cộng RCI9, RCI26 và cả hai)
+        base = 12 if both_low else 8
+        add("ĐỘNG LƯỢNG", base if trigger else base // 2,
+            ("RCI9 & RCI26 cùng quá bán" if both_low else "RCI quá bán") + ("" if trigger else " (chưa có kích hoạt → nửa điểm)"), 30)
+    if trig_rci:
+        add("ĐỘNG LƯỢNG", 10, "RCI9 vừa cắt lên khỏi -80 (kích hoạt)", 30)
+    elif d.RCI9.tail(5).min() <= -60 and rising(d.RCI9):
+        add("ĐỘNG LƯỢNG", 5, "RCI9 quay đầu tăng từ vùng thấp", 30)
+    if rising(d.RCI13): add("ĐỘNG LƯỢNG", 4, "RCI13 tăng", 30)
+    if L.RCI26 <= -50 and L.RCI26 >= P.RCI26: add("ĐỘNG LƯỢNG", 4, "RCI26 ổn định/tăng ở vùng thấp", 30)
+
+    # ---- BIẾN ĐỘNG (Bollinger, quét đáy) — 15 ----
+    if trig_bb: add("BIẾN ĐỘNG", 6, "Đóng cửa quay lại trên dải dưới Bollinger (kích hoạt)", 15)
+    if pd.notna(L.BB_W_PCT) and L.BB_W_PCT < 20: add("BIẾN ĐỘNG", 3, f"Bollinger co hẹp (pct {L.BB_W_PCT:.0f})", 15)
+    if st["sweep"]: add("BIẾN ĐỘNG", 4, "Quét thanh khoản/phá đáy giả", 15)
+    if st["divergence"]: add("BIẾN ĐỘNG", 2, "Phân kỳ tăng giá (RCI9)", 15)
+
+    # hệ số ADX cho điểm đảo chiều
+    f, note = adx_factor(L)
+    if f < 1:
+        for g in ("ĐỘNG LƯỢNG", "BIẾN ĐỘNG"):
+            if g in pts:
+                pts[g] = round(pts[g] * f)
+        why.append(note)
+
+    # ---- XU HƯỚNG (MA, cấu trúc, DMI) — 35 ----
+    ext = (L.close / L.MA25 - 1) * 100
+    gap_tol = max(0.5, 0.5 * atr_ / L.close * 100) if pd.notna(atr_) else 1.0
+    if d.MA_GAP.iloc[-1] < d.MA_GAP.iloc[-4]: add("XU HƯỚNG", 3, f"MA5/MA25 hội tụ (gap {L.MA_GAP:.1f}%)", 35)
+    if rising(d.MA5): add("XU HƯỚNG", 4, "MA5 dốc lên", 35)
+    if cross_up(d.MA5, d.MA25, 3): add("XU HƯỚNG", 6, "MA5 cắt lên MA25", 35)
+    elif L.MA_GAP < gap_tol and L.MA5 >= P.MA5: add("XU HƯỚNG", 2, f"MA5 sát MA25 (< {gap_tol:.1f}% theo ATR)", 35)
+    if L.close > L.MA5: add("XU HƯỚNG", 3, "Đóng cửa trên MA5", 35)
+    if L.close > L.MA25 and ext < ext_limit(L, cfg): add("XU HƯỚNG", 3, "Đóng cửa trên MA25", 35)
+    if abs(d.MA25.iloc[-1] / d.MA25.iloc[-6] - 1) < 0.005 or rising(d.MA25, 5): add("XU HƯỚNG", 2, "MA25 đi ngang/dốc lên", 35)
+    if st["support"] and 0 < L.close - st["support"] <= 1.5 * atr_: add("XU HƯỚNG", 4, "Giá gần hỗ trợ (≤ 1.5 ATR)", 35)
+    if st["hl"]: add("XU HƯỚNG", 5, "Tạo đáy cao hơn (Higher Low)", 35)
+    if st["bos"]: add("XU HƯỚNG", 5, "Phá đỉnh swing gần nhất (BOS)", 35)
+    if L.PDI > L.MDI: add("XU HƯỚNG", 3, "+DI > -DI", 35)
+    if L.PDI > L.MDI and L.ADX > 20 and rising(d.ADX): add("XU HƯỚNG", 2, f"ADX tăng ({L.ADX:.0f})", 35)
+
+    # ---- KHỐI LƯỢNG — 15 ----
+    if L.VR >= cfg["breakout_vr"] and L.close > P.close: add("KHỐI LƯỢNG", 8, f"Khối lượng tăng {L.VR:.1f}× khi giá tăng", 15)
+    elif L.VR >= 1.2 and L.close > P.close: add("KHỐI LƯỢNG", 4, f"Khối lượng khá ({L.VR:.1f}×) khi giá tăng", 15)
+    down = d.close.diff() < 0
+    if (d.volume[down].tail(3) < d.VMA20[down].tail(3)).all() and down.tail(5).sum() >= 2:
+        add("KHỐI LƯỢNG", 7, "Khối lượng giảm trong nhịp điều chỉnh", 15)
+
+    # ---- thị trường chung — 5 ----
+    add("THỊ TRƯỜNG", {"GREEN": 5, "YELLOW": 2, "RED": 0}[regime], f"Thị trường {regime}", 5)
+
+    total = int(min(100, sum(pts.values())))
+    return total, pts, why
+
+
 def level(total):
     return next(name for t, name in LEVELS if total >= t)
 
@@ -165,7 +265,8 @@ def setup(d, st, total, rk, cfg, prev_state):
     rr_ok = bool(rk and rk["rr"] >= cfg["min_rr"])
     warn = []
     ext = (L.close / L.MA25 - 1) * 100
-    if ext > cfg["max_extension_pct"]: warn.append(f"Giá đã xa MA25 +{ext:.1f}% (dễ vào muộn)")
+    lim = ext_limit(L, cfg)
+    if ext > lim: warn.append(f"Giá đã xa MA25 +{ext:.1f}% (> {lim:.0f}% theo ATR, dễ vào muộn)")
     if L.MDI > L.PDI and L.ADX > 25 and rising(d.ADX): warn.append("DMI giảm mạnh (-DI>+DI, ADX tăng)")
     if st["ll"]: warn.append("Cấu trúc vẫn Lower Low")
     if L.close < L.MA25: warn.append("Giá dưới MA25: xu hướng chưa xác nhận")
@@ -187,10 +288,10 @@ def setup(d, st, total, rk, cfg, prev_state):
 
     bb_base = (d.BB_W_PCT.tail(15) < 30).any()
     if (bb_base and st["bos"] and L.VR >= cfg["breakout_vr"] and L.PDI > L.MDI
-            and ext < cfg["max_extension_pct"] and rr_ok):
+            and ext < lim and rr_ok):
         return "BREAKOUT", warn
     if (total >= 80 and rising(d.RCI9) and rising(d.RCI13) and L.RCI26 >= P.RCI26
-            and (cross_up(d.MA5, d.MA25, 3) or L.MA_GAP < 1.0) and L.close > L.MA5
+            and (cross_up(d.MA5, d.MA25, 3) or L.MA_GAP < max(0.5, 0.5 * L.ATR / L.close * 100)) and L.close > L.MA5
             and (st["hl"] or st["bos"]) and L.VR >= 1.2 and not strong_bear and rr_ok):
         return "CONFIRMED ENTRY", warn
     if (total >= 65 and d.RCI9.tail(5).min() <= -60 and rising(d.RCI9)

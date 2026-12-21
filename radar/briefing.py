@@ -336,7 +336,7 @@ def premarket_jp(cfg, data, state, news_fn=news_sections):
     return "\n".join(out)
 
 
-def midday_jp(cfg, data, news_fn=news_sections):
+def midday_jp(cfg, data, news_fn=news_sections, hourly=None):
     out = ["🍱 TỔNG KẾT PHIÊN SÁNG NHẬT (tạm tính)", ""]
     out.append(line("Nikkei 225", data.get("^N225"), 0))
     out.append(line("Đô/Yên", data.get("JPY=X")))
@@ -357,6 +357,9 @@ def midday_jp(cfg, data, news_fn=news_sections):
     if moves:
         out += ["", "⚡ Biến động mạnh (±3%):"]
         out += [f"{arrow(p)} {c.replace('.T', '')} {n}: ¥{px:,.0f} ({p:+.1f}%)" for p, c, n, px in (moves[:4] + moves[-4:] if len(moves) > 8 else moves)]
+    if hourly:
+        out += ["", "⏱ Phiên sáng theo 1時間足 (tham khảo, KHÔNG tính vào điểm 100):"] + hourly
+        out.append("  (Phiên sáng chỉ ~2,5 nến giờ, nến 11:00–11:30 là nửa nến; giá trễ ~20 phút; nến giờ nhiễu hơn nến ngày.)")
     names = [cfg["watchlist"]["JP"][c] for c in held if c in cfg["watchlist"]["JP"]]
     nw = news_fn([("🇯🇵 Nhật (phiên sáng):", ["日経平均 前場", "東証 前引け"], 2),
                   ("🇺🇸 Mỹ:", ["米国株 先物", "NYダウ"], 1)] + WORLD, hours=8)

@@ -13,6 +13,7 @@ HERE = pathlib.Path(__file__).parent
 import private as P
 CFG = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
 CFG["positions"] = P.load_positions(CFG.get("positions", {}))  # danh mục thật nằm trong positions.sealed
+NAMES_ALL = {c: n for m in CFG["watchlist"].values() for c, n in m.items()} | {"^N225": "Nikkei 225"}
 STATE_FILE = HERE / "state.json"
 JST = dt.timezone(dt.timedelta(hours=9))
 OFFLINE = "--offline" in sys.argv
@@ -29,16 +30,17 @@ def market_of(code):
 
 # ---------- data_provider ----------
 def fetch_all(tickers, period="2y"):
+    """Giá ngày, ĐÃ điều chỉnh theo chia tách và cổ tức (auto_adjust) để MA/RCI không nhảy sai quanh ngày 権利落ち."""
     import yfinance as yf
     tickers = list(tickers)
-    raw = yf.download(tickers, period=period, interval="1d", auto_adjust=False,
+    raw = yf.download(tickers, period=period, interval="1d", auto_adjust=True,
                       group_by="ticker", threads=True, progress=False)
     out = _parse(raw, tickers, quiet=True)
     # tải song song đôi khi rớt mã ("database is locked") → tải lại từng mã bị thiếu, tuần tự
     miss = [t for t in tickers if t not in out]
     for t in miss:
         try:
-            one = yf.download([t], period=period, interval="1d", auto_adjust=False,
+            one = yf.download([t], period=period, interval="1d", auto_adjust=True,
                               group_by="ticker", threads=False, progress=False)
             out.update(_parse(one, [t]))
         except Exception as e:
@@ -70,6 +72,64 @@ def _parse(raw, tickers, quiet=False):
 
 
 # ---------- market regime ----------
+def session_open(code, now=None):
+    """Sàn của mã đang trong giờ giao dịch? (Nhật 9:00–15:30 JST, Mỹ 9:30–16:00 giờ New York; không xét ngày lễ)"""
+    from zoneinfo import ZoneInfo
+    if code.endswith(".T"):
+        t = (now or dt.datetime.now(JST)).astimezone(JST)
+        return t.weekday() < 5 and dt.time(9, 0) <= t.time() < dt.time(15, 30)
+    t = (now or dt.datetime.now(JST)).astimezone(ZoneInfo("America/New_York"))
+    return t.weekday() < 5 and dt.time(9, 30) <= t.time() < dt.time(16, 0)
+
+
+def closed_bars(code, d0, now=None):
+    """Bỏ nến hôm nay nếu phiên chưa đóng cửa → điểm radar chỉ tính trên nến ngày đã xong.
+    Trả về (dữ liệu nến đã đóng, nến hôm nay đang chạy hoặc None)."""
+    if d0 is None or len(d0) < 2 or not session_open(code, now):
+        return d0, None
+    from zoneinfo import ZoneInfo
+    tz = JST if code.endswith(".T") else ZoneInfo("America/New_York")
+    today = (now or dt.datetime.now(JST)).astimezone(tz).date()
+    if d0.index[-1].date() == today:
+        return d0.iloc[:-1], d0.iloc[-1]
+    return d0, None
+
+
+def hourly_morning(codes, daily):
+    """Lớp 'phiên sáng' theo nến giờ (1時間足) cho bản tin nghỉ trưa. KHÔNG đưa vào điểm 100.
+    daily: {mã: dữ liệu ngày} để so với hướng của nến ngày đã đóng."""
+    import yfinance as yf
+    out = []
+    try:
+        raw = yf.download(list(codes), period="10d", interval="60m", auto_adjust=True, group_by="ticker",
+                          threads=False, progress=False)
+    except Exception as e:
+        print("1時間足 lỗi:", str(e)[:80]); return out
+    hp = _parse(raw, list(codes), quiet=True)
+    for c in codes:
+        h, d = hp.get(c), daily.get(c)
+        if h is None or len(h) < 12:
+            continue
+        h = h.copy(); h.index = pd.to_datetime(h.index)
+        c_ = h.close
+        r9 = I.rci(c_, 9)
+        ma5 = c_.rolling(5).mean()
+        up_h = r9.iloc[-1] > r9.iloc[-2]
+        above = c_.iloc[-1] > ma5.iloc[-1]
+        hdir = 1 if (up_h and above) else -1 if (not up_h and not above) else 0
+        ddir = 0
+        if d is not None and len(d) > 30:
+            dc, _ = closed_bars(c, d, dt.datetime.now(JST).replace(hour=12, minute=0))
+            m5, m25 = dc.close.rolling(5).mean(), dc.close.rolling(25).mean()
+            ddir = 1 if dc.close.iloc[-1] > m25.iloc[-1] and m5.iloc[-1] > m5.iloc[-2] else \
+                -1 if dc.close.iloc[-1] < m25.iloc[-1] and m5.iloc[-1] < m5.iloc[-2] else 0
+        verdict = "xác nhận hướng nến ngày" if hdir and hdir == ddir else "đi ngược hướng nến ngày" if hdir and ddir and hdir != ddir \
+            else "chưa rõ"
+        name = NAMES_ALL.get(c, c.replace(".T", ""))
+        out.append(f"• {name}: RCI9 (giờ) {r9.iloc[-1]:+.0f}{'↗' if up_h else '↘'} · giá {'trên' if above else 'dưới'} MA5 giờ → {verdict}")
+    return out
+
+
 def regime(idx):
     if idx is None or len(idx) < 80:
         return "YELLOW"
@@ -725,7 +785,13 @@ def dispatch(mode, slot, now, args):
             send(B.premarket_jp(CFG, load(t), load_state()))
             push_news(["US", "JP"], catchup=True, tdnet_hours=16)  # tin Mỹ sau giờ đóng cửa + công bố của cty Nhật tối qua
         elif slot == "jp-mid":
-            send(B.midday_jp(CFG, load(["^N225", "JPY=X", "^DJI", "^GSPC", "^IXIC", "^SOX", "ES=F", "NQ=F"] + list(CFG["watchlist"]["JP"]))))
+            dmid = load(["^N225", "JPY=X", "^DJI", "^GSPC", "^IXIC", "^SOX", "ES=F", "NQ=F"] + list(CFG["watchlist"]["JP"]))
+            st_ = load_state()
+            # 1時間足: Nikkei + mã đang giữ + mã đang có tín hiệu (tối đa 6)
+            hc = ["^N225"] + [c for c in CFG["positions"] if c.endswith(".T")]
+            hc += [c for c in CFG["watchlist"]["JP"] if isinstance(st_.get(c), dict) and st_[c].get("state") in ALERT_STATES and c not in hc]
+            hourly = hourly_morning(hc[:6], dmid) if not OFFLINE else []
+            send(B.midday_jp(CFG, dmid, hourly=hourly))
         elif slot.startswith("us-pre"):
             t = ["ES=F", "NQ=F", "^N225", "JPY=X", "CL=F", "BZ=F", "GC=F"] + [c for c in CFG["positions"] if not c.endswith(".T")]
             send(B.premarket_us(CFG, load(t), load_state()))

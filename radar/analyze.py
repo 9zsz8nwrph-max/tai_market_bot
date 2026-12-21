@@ -108,14 +108,17 @@ def tf_line(label, d, ma_fast, ma_slow):
 
 
 def analyze(code, data, idx, inf=None):
-    d0 = data.get(code)
-    if d0 is None or len(d0) < 120:
+    d_all = data.get(code)
+    if d_all is None or len(d_all) < 121:
         return None
+    d0, live = M.closed_bars(code, d_all)  # đang trong phiên → điểm chỉ tính trên nến ngày đã đóng
     mk = mk_of(code)
     d = I.add_all(d0, CFG)
     st = E.structure(d, CFG)
     reg = M.regime(idx)
     total, pts, why = E.score(d, st, reg, CFG)
+    if not M.os.getenv("TELEGRAM_TOKEN", "").strip():  # chạy thử: in điểm cũ để so sánh (chỉ trong log)
+        print(f"[so sánh] {code}: điểm cũ {E.score_v1(d, st, reg, CFG)[0]} → điểm mới {total} (trước bộ lọc thị trường)")
     weak = M.weekly_weak(data, "JP" if code.endswith(".T") else "US")
     if weak:  # cùng bộ lọc thị trường chung như bot radar
         total = max(0, total - M.WEAK_PENALTY)
@@ -136,7 +139,7 @@ def analyze(code, data, idx, inf=None):
             import traceback; traceback.print_exc()
             print("phần chuyên sâu lỗi:", e)
     ol = outlook(d, d0, st, reg, pr["extra"] if pr else ())
-    return {"code": code, "d": d, "st": st, "score": total, "outlook": ol, "pro": pr, "why": why, "state": state, "warn": warn,
+    return {"code": code, "d": d, "st": st, "score": total, "outlook": ol, "pro": pr, "live": live, "why": why, "state": state, "warn": warn,
             "plan": plan, "reg": reg, "mk": mk, "close": L.close, "chg": (L.close / d.close.iloc[-2] - 1) * 100,
             "r1m": ret(21), "r3m": ret(63), "rci9": L.RCI9, "ma25gap": (L.close / L.MA25 - 1) * 100,
             "tf": [tf_line("日足", d0, 5, 25), tf_line("週足", w, 13, 26), tf_line("月足", m, 6, 12)]}
@@ -234,6 +237,10 @@ def detail(a, inf):
     mk, nd, cur, code = a["mk"], a["mk"]["nd"], a["mk"]["cur"], a["code"]
     st = a["st"]
     out = [f"📊 {code.replace('.T', '')} {name_of(code, inf)} — {cur}{fmt(a['close'], nd)} ({a['chg']:+.1f}%)"]
+    if a.get("live") is not None:
+        lv = a["live"]
+        out.append(f"⏱ Đang trong phiên: giá lúc này {cur}{fmt(lv.close, nd)} ({(lv.close / a['close'] - 1) * 100:+.1f}%, tạm tính, trễ ~20 phút). "
+                   "Điểm và chỉ báo bên dưới tính trên nến ngày đã đóng.")
     if inf.get("industry"):
         out.append(f"🏭 Ngành: {inf.get('sector') or ''} / {inf['industry']}")
     out.append(f"Thị trường chung: {M.REG_VI.get(a['reg'], a['reg'])}")

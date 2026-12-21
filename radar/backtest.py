@@ -34,14 +34,17 @@ def one(code, d0, reg):
     for i in range(max(WIN, n - DAYS - H), n - H):
         s = d.iloc[i - WIN + 1:i + 1]
         st = E.structure(s, CFG)
-        total, _, _ = E.score(s, st, reg.asof(s.index[-1]) if len(reg) else "YELLOW", CFG)
+        rg = reg.asof(s.index[-1]) if len(reg) else "YELLOW"
+        total, _, _ = E.score(s, st, rg, CFG)
+        old, _, _ = E.score_v1(s, st, rg, CFG)   # điểm cách cũ, để so sánh
         fwd = (d.close.iloc[i + H] / d.close.iloc[i] - 1) * 100
-        out.append((total, fwd))
+        out.append((total, fwd, old))
     return out
 
 
-def summarize(rows):
-    df = pd.DataFrame(rows, columns=["score", "fwd"])
+def summarize(rows, col="score"):
+    df = pd.DataFrame(rows, columns=["score", "fwd", "old"])
+    df["score"] = df[col]
     res = {}
     for b, g in df.groupby(df.score.map(PRO.score_bucket)):
         res[b] = {"n": int(len(g)), "win": float((g.fwd > 0).mean() * 100), "avg": float(g.fwd.mean()),
@@ -73,7 +76,9 @@ def main(codes=None):
                     print("bỏ qua", c, e)
         if rows:
             stats["markets"][m] = summarize(rows)
-            print(m, json.dumps(stats["markets"][m], ensure_ascii=False))
+            stats.setdefault("old_v1", {})[m] = summarize(rows, "old")
+            print(m, "điểm mới:", json.dumps(stats["markets"][m], ensure_ascii=False))
+            print(m, "điểm cũ :", json.dumps(stats["old_v1"][m], ensure_ascii=False))
     print(f"xong sau {time.time() - t0:.0f}s")
     return stats
 
