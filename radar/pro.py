@@ -272,10 +272,8 @@ def lines(p, mk, code):
         out.append("Sức mạnh tương đối (+ = mạnh hơn): " + " · ".join(parts))
     if p["vol_txt"]:
         out.append("Khối lượng: " + p["vol_txt"])
-    vr = p["risk"]
-    rr = f" · lời/lỗ {vr['rr']:.1f}" if vr["rr"] else ""
-    out.append(f"Biến động: ATR {vr['atr_pct']:.1f}%/ngày · cắt lỗ gợi ý {cur}{f(vr['stop'])} ({vr['stop_how']}) "
-               f"· mục tiêu {f(vr['target'])} ({vr['target_how']}){rr}")
+    # chỉ giữ ATR%: mức vào / cắt lỗ / chốt / R/R nằm duy nhất ở dòng 🎯 Kế hoạch tham khảo
+    out.append(f"Biến động: ATR {p['risk']['atr_pct']:.1f}%/ngày (giá thường dao động khoảng này mỗi phiên)")
     ev = p["ev"]
     evs = []
     if ev.get("earn"):
