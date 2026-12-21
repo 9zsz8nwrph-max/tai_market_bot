@@ -9,6 +9,7 @@ import main as M
 import indicators as I
 import engine as E
 import briefing as B
+import pro as PRO
 
 CFG = M.CFG
 SECTOR_FILE = M.HERE / "sectors.json"
@@ -49,7 +50,7 @@ def resolve(q):
 
 
 INFO_KEYS = ("shortName", "longName", "sector", "industry", "trailingPE", "forwardPE",
-             "priceToBook", "dividendYield", "dividendRate", "marketCap", "currency")
+             "priceToBook", "dividendYield", "dividendRate", "exDividendDate", "marketCap", "currency")
 FRESH_DAYS = 7  # PER/PBR/cổ tức cũ hơn 7 ngày thì tải lại (ngành thì giữ lâu dài)
 
 
@@ -106,7 +107,7 @@ def tf_line(label, d, ma_fast, ma_slow):
     return f"{label}: xu hướng {trend} · cách MA{ma_slow} {gap:+.1f}% · RCI9 {rr:+.0f}{rdir}"
 
 
-def analyze(code, data, idx):
+def analyze(code, data, idx, inf=None):
     d0 = data.get(code)
     if d0 is None or len(d0) < 120:
         return None
@@ -122,8 +123,15 @@ def analyze(code, data, idx):
     m = d0.resample("ME").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
     L = d.iloc[-1]
     ret = lambda n: (d.close.iloc[-1] / d.close.iloc[-1 - n] - 1) * 100 if len(d) > n else None
-    ol = outlook(d, d0, st, reg)
-    return {"code": code, "d": d, "st": st, "score": total, "outlook": ol, "why": why, "state": state, "warn": warn,
+    pr = None
+    if inf is not None:  # chỉ mã chính mới chạy phần chuyên sâu
+        try:
+            pr = PRO.build(code, inf, d0, d, st, data, total)
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            print("phần chuyên sâu lỗi:", e)
+    ol = outlook(d, d0, st, reg, pr["extra"] if pr else ())
+    return {"code": code, "d": d, "st": st, "score": total, "outlook": ol, "pro": pr, "why": why, "state": state, "warn": warn,
             "plan": plan, "reg": reg, "mk": mk, "close": L.close, "chg": (L.close / d.close.iloc[-2] - 1) * 100,
             "r1m": ret(21), "r3m": ret(63), "rci9": L.RCI9, "ma25gap": (L.close / L.MA25 - 1) * 100,
             "tf": [tf_line("日足", d0, 5, 25), tf_line("週足", w, 13, 26), tf_line("月足", m, 6, 12)]}
@@ -134,7 +142,7 @@ def _dir(x):
     return "↗" if x > 0 else "↘" if x < 0 else "→"
 
 
-def outlook(d, d0, st, reg):
+def outlook(d, d0, st, reg, extra=()):
     """Tính hướng đi ngắn hạn theo quy tắc kỹ thuật. % là tỷ lệ theo quy tắc, không phải dự báo chắc chắn."""
     L = d.iloc[-1]
     c, atr_ = L.close, L.ATR
@@ -165,6 +173,9 @@ def outlook(d, d0, st, reg):
         lo13, hi13 = w.low.tail(13).min(), w.high.tail(13).max()
         wk = {"above": w_above, "up": w_up, "r13": r13.iloc[-1], "r13_up": r13_up, "lo": lo13, "hi": hi13}
     net += {"GREEN": 0.5, "RED": -0.5}.get(reg, 0)
+    for delta, reason in extra:  # đồng thuận khung, sức mạnh tương đối, khối lượng (pro.py)
+        net += delta
+        why.append(reason)
     # --- 3 kịch bản ---
     up = min(70, max(10, 33 + 7 * net))
     dn = min(70, max(10, 33 - 7 * net))
@@ -197,7 +208,7 @@ def outlook_lines(o, mk):
     out.append(f"➡️ Đi ngang {o['side']}% — giá ở giữa {fmt(o['sup'], nd)} và {fmt(o['res'], nd)}")
     out.append(f"📉 Giảm {o['dn']}% — xác nhận khi đóng cửa dưới {fmt(o['sup'], nd)}")
     if o["why"]:
-        out.append("Lưu ý: " + "; ".join(o["why"]))
+        out.append("Căn cứ thêm: " + "; ".join(o["why"]))
     out.append("(% tính theo quy tắc kỹ thuật, không phải dự báo chắc chắn.)")
     return out
 
@@ -243,6 +254,8 @@ def detail(a, inf):
         out.append(f"\n🎯 Kế hoạch tham khảo ({rp['name']}): vào {cur}{fmt(rp['entry'], nd)} · cắt lỗ {fmt(rp['sl'], nd)} "
                    f"· chốt {fmt(rp['tp1'], nd)} · R/R {rp['rr']:.1f}")
     out.append(f"Nhận định: {pl['why']}")
+    if a.get("pro"):
+        out += PRO.lines(a["pro"], mk, code)
     out += outlook_lines(a["outlook"], mk)
     if code in CFG["positions"]:
         p = CFG["positions"][code]
@@ -354,7 +367,10 @@ def run(text):
         return ["\n".join(head + ["Thử gõ mã số (vd. /a 1605) hoặc mã Mỹ (vd. /a NVDA)."])]
 
     idx_t = ["^N225", "^GSPC"]
-    data = M.fetch_all(sorted({c for _, c in asked} | set(idx_t)), period="5y")
+    extra_t = []
+    if single and asked[0][1]:  # thước đo thị trường, quỹ ngành, yếu tố vĩ mô cho mã chính
+        extra_t = PRO.needed_tickers(asked[0][1], info_of(asked[0][1], cache))
+    data = M.fetch_all(sorted({c for _, c in asked} | set(idx_t) | set(extra_t)), period="5y")
     # chữ cái không ra giá (vd. 'TOYOTA', 'INPEX' khi không có trong watchlist) → tìm theo tên công ty
     for i, (q, c) in enumerate(asked):
         if c not in data and not c.endswith(".T") and q.isascii():
@@ -371,9 +387,13 @@ def run(text):
 
     codes = [c for _, c in asked]
     infos = {c: info_of(c, cache, fresh=True) for c in codes}
+    if single:  # mã chính đổi sau khi tìm theo tên → tải bổ sung thước đo/ngành/vĩ mô còn thiếu
+        need = [t for t in PRO.needed_tickers(codes[0], infos[codes[0]]) if t not in data]
+        if need:
+            data.update(M.fetch_all(need, period="5y"))
     res, skipped = [], []
     for c in codes:
-        a = analyze(c, data, data.get("^N225" if c.endswith(".T") else "^GSPC"))
+        a = analyze(c, data, data.get("^N225" if c.endswith(".T") else "^GSPC"), infos[c] if single else None)
         (res.append((a, infos[c])) if a else skipped.append(c))
 
     if single and not res:  # mã chính không có giá → báo rõ 1 tin, không đưa mã khác lên thay
@@ -408,7 +428,22 @@ def run(text):
         SECTOR_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=1))
     except Exception:
         pass
-    return ["\n".join(out)]
+    return split_msg("\n".join(out))
+
+
+def split_msg(text, limit=3800):
+    """Telegram tối đa 4096 ký tự/tin: cắt theo dòng trống (giữa các khối) thay vì cắt giữa câu."""
+    if len(text) <= limit:
+        return [text]
+    parts, cur = [], ""
+    for block in text.split("\n\n"):
+        if cur and len(cur) + len(block) + 2 > limit:
+            parts.append(cur)
+            cur = block
+        else:
+            cur = f"{cur}\n\n{block}" if cur else block
+    parts.append(cur)
+    return parts
 
 
 if __name__ == "__main__":
