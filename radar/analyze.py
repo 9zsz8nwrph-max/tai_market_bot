@@ -122,10 +122,84 @@ def analyze(code, data, idx):
     m = d0.resample("ME").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
     L = d.iloc[-1]
     ret = lambda n: (d.close.iloc[-1] / d.close.iloc[-1 - n] - 1) * 100 if len(d) > n else None
-    return {"code": code, "d": d, "st": st, "score": total, "why": why, "state": state, "warn": warn,
+    ol = outlook(d, d0, st, reg)
+    return {"code": code, "d": d, "st": st, "score": total, "outlook": ol, "why": why, "state": state, "warn": warn,
             "plan": plan, "reg": reg, "mk": mk, "close": L.close, "chg": (L.close / d.close.iloc[-2] - 1) * 100,
             "r1m": ret(21), "r3m": ret(63), "rci9": L.RCI9, "ma25gap": (L.close / L.MA25 - 1) * 100,
             "tf": [tf_line("日足", d0, 5, 25), tf_line("週足", w, 13, 26), tf_line("月足", m, 6, 12)]}
+
+
+# ---------- hướng đi tiếp theo: 1 tuần (日足), 1 tháng (週足), 3 kịch bản ----------
+def _dir(x):
+    return "↗" if x > 0 else "↘" if x < 0 else "→"
+
+
+def outlook(d, d0, st, reg):
+    """Tính hướng đi ngắn hạn theo quy tắc kỹ thuật. % là tỷ lệ theo quy tắc, không phải dự báo chắc chắn."""
+    L = d.iloc[-1]
+    c, atr_ = L.close, L.ATR
+    net, why = 0.0, []
+    # --- 1 tuần: 日足 ---
+    ma5_up = d.MA5.iloc[-1] > d.MA5.iloc[-4]
+    above = L.MA5 > L.MA25
+    net += 1 if above else -1
+    net += 0.5 if ma5_up else -0.5
+    r9, r9_prev = L.RCI9, d.RCI9.iloc[-2]
+    r9_up = r9 > r9_prev
+    net += 1 if r9_up else -1
+    if r9 > 80 and not r9_up:
+        net -= 0.5; why.append("RCI9 quay xuống từ vùng quá mua")
+    elif r9 < -80 and r9_up:
+        net += 0.5; why.append("RCI9 quay lên từ vùng quá bán")
+    band = atr_ * 5 ** 0.5  # biên độ ~1 tuần (5 phiên) theo ATR
+    # --- 1 tháng: 週足 ---
+    w = d0.resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
+    wk = None
+    if len(w) >= 30:
+        m13, m26 = w.close.rolling(13).mean(), w.close.rolling(26).mean()
+        r13 = I.rci(w.close, 13)
+        w_above, w_up = m13.iloc[-1] > m26.iloc[-1], m13.iloc[-1] > m13.iloc[-2]
+        r13_up = r13.iloc[-1] > r13.iloc[-2]
+        net += 1 if w_above else -1
+        net += 1 if r13_up else -1
+        lo13, hi13 = w.low.tail(13).min(), w.high.tail(13).max()
+        wk = {"above": w_above, "up": w_up, "r13": r13.iloc[-1], "r13_up": r13_up, "lo": lo13, "hi": hi13}
+    net += {"GREEN": 0.5, "RED": -0.5}.get(reg, 0)
+    # --- 3 kịch bản ---
+    up = min(70, max(10, 33 + 7 * net))
+    dn = min(70, max(10, 33 - 7 * net))
+    side = 100 - up - dn
+    if side < 10:  # chừa tối thiểu 10% cho đi ngang
+        k = (100 - 10) / (up + dn); up, dn, side = up * k, dn * k, 10
+    r5 = lambda x: int(round(x / 5) * 5)
+    up, dn = r5(up), r5(dn)
+    side = 100 - up - dn
+    res = st.get("resistance") or d.high.tail(20).max()
+    sup = st.get("support") or d.low.tail(20).min()
+    return {"close": c, "above": above, "ma5_up": ma5_up, "r9": r9, "r9_up": r9_up, "lo1w": c - band, "hi1w": c + band,
+            "band_pct": band / c * 100, "wk": wk, "up": up, "side": side, "dn": dn, "res": res, "sup": sup, "why": why}
+
+
+def outlook_lines(o, mk):
+    nd, cur = mk["nd"], mk["cur"]
+    out = ["", "🔭 HƯỚNG ĐI TIẾP THEO"]
+    out.append(f"1 tuần (日足): MA5 {'trên' if o['above'] else 'dưới'} MA25, MA5 {'đi lên' if o['ma5_up'] else 'đi xuống'} · "
+               f"RCI9 {o['r9']:+.0f}{_dir(o['r9_up'] - 0.5)}")
+    out.append(f"   Dao động dự kiến: {cur}{fmt(o['lo1w'], nd)} – {fmt(o['hi1w'], nd)} (±{o['band_pct']:.1f}%)")
+    wk = o["wk"]
+    if wk:
+        out.append(f"1 tháng (週足): MA13 {'trên' if wk['above'] else 'dưới'} MA26, MA13 {'đi lên' if wk['up'] else 'đi xuống'} · "
+                   f"RCI13 {wk['r13']:+.0f}{_dir(wk['r13_up'] - 0.5)}")
+        out.append(f"   Đáy 13 tuần {fmt(wk['lo'], nd)} · Đỉnh 13 tuần {fmt(wk['hi'], nd)}")
+    out.append(f"   Hỗ trợ gần {fmt(o['sup'], nd)} · Kháng cự gần {fmt(o['res'], nd)}")
+    out.append("Kịch bản (1–4 tuần):")
+    out.append(f"📈 Tăng {o['up']}% — xác nhận khi đóng cửa trên {fmt(o['res'], nd)}")
+    out.append(f"➡️ Đi ngang {o['side']}% — giá ở giữa {fmt(o['sup'], nd)} và {fmt(o['res'], nd)}")
+    out.append(f"📉 Giảm {o['dn']}% — xác nhận khi đóng cửa dưới {fmt(o['sup'], nd)}")
+    if o["why"]:
+        out.append("Lưu ý: " + "; ".join(o["why"]))
+    out.append("(% tính theo quy tắc kỹ thuật, không phải dự báo chắc chắn.)")
+    return out
 
 
 def fmt(x, nd):
@@ -169,6 +243,7 @@ def detail(a, inf):
         out.append(f"\n🎯 Kế hoạch tham khảo ({rp['name']}): vào {cur}{fmt(rp['entry'], nd)} · cắt lỗ {fmt(rp['sl'], nd)} "
                    f"· chốt {fmt(rp['tp1'], nd)} · R/R {rp['rr']:.1f}")
     out.append(f"Nhận định: {pl['why']}")
+    out += outlook_lines(a["outlook"], mk)
     if code in CFG["positions"]:
         p = CFG["positions"][code]
         pl_ = (a["close"] / p["avg"] - 1) * 100
