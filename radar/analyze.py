@@ -324,17 +324,39 @@ def _same_story(a, b):
     return bool(ga and gb) and len(ga & gb) / min(len(ga), len(gb)) >= 0.6
 
 
+def _mymemory(t, src):
+    """Dịch dự phòng qua MyMemory (miễn phí) khi Google chặn máy chủ GitHub."""
+    import requests
+    r = requests.get("https://api.mymemory.translated.net/get", params={"q": t[:450], "langpair": f"{src}|vi"}, timeout=15)
+    r.raise_for_status()
+    j = r.json()
+    out = (j.get("responseData") or {}).get("translatedText") or ""
+    if j.get("responseStatus") not in (200, "200") or not out or "MYMEMORY WARNING" in out.upper():
+        raise RuntimeError(str(j.get("responseDetails"))[:80])
+    return out.strip()
+
+
 def translate_retry(titles):
-    """Dịch sang tiếng Việt. Google đôi khi chặn tạm (429) → chờ rồi thử lại tối đa 2 lần."""
+    """Dịch sang tiếng Việt: Google (thử lại 1 lần sau 6 giây) → nếu vẫn bị chặn thì dùng MyMemory."""
     import time
-    for wait in (0, 6, 15):
+    for wait in (0, 6):
         if wait:
             time.sleep(wait)
             B._TR_BLOCKED = False  # cho phép thử lại trong lượt /a này
         vi = B.translate_mixed(titles)
         if any(v != t for v, t in zip(vi, titles)):
             return vi, True
-    return titles, False
+    out, ok = [], False
+    for t in titles:
+        try:
+            out.append(_mymemory(t, "ja" if B._is_ja(t) else "en"))
+            ok = True
+        except Exception as e:
+            print("dịch dự phòng lỗi:", str(e)[:80])
+            out.append(t)
+    for a_, b_ in B.GLOSSARY:
+        out = [v.replace(a_, b_) for v in out]
+    return out, ok
 
 
 def news_lines(code, inf, n=3):
