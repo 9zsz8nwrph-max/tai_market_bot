@@ -787,9 +787,8 @@ def dispatch(mode, slot, now, args):
         elif slot == "jp-mid":
             dmid = load(["^N225", "JPY=X", "^DJI", "^GSPC", "^IXIC", "^SOX", "ES=F", "NQ=F"] + list(CFG["watchlist"]["JP"]))
             st_ = load_state()
-            # 1時間足: Nikkei + mã đang giữ + mã đang có tín hiệu (tối đa 6)
-            hc = ["^N225"] + [c for c in CFG["positions"] if c.endswith(".T")]
-            hc += [c for c in CFG["watchlist"]["JP"] if isinstance(st_.get(c), dict) and st_[c].get("state") in ALERT_STATES and c not in hc]
+            # 1時間足: Nikkei + mã đang có tín hiệu (tối đa 6). Không dùng danh sách nắm giữ.
+            hc = ["^N225"] + [c for c in CFG["watchlist"]["JP"] if isinstance(st_.get(c), dict) and st_[c].get("state") in ALERT_STATES]
             hourly = hourly_morning(hc[:6], dmid) if not OFFLINE else []
             send(B.midday_jp(CFG, dmid, hourly=hourly))
         elif slot.startswith("us-pre"):
