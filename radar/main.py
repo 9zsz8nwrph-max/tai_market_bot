@@ -83,6 +83,23 @@ def regime(idx):
     return "YELLOW"
 
 
+def weekly_weak(data, market):
+    """Bộ lọc thị trường chung: chỉ số (Nhật: Nikkei hoặc TOPIX; Mỹ: S&P 500) đóng cửa 週足 dưới MA13
+    → trả về tên chỉ số yếu (để hạ điểm tín hiệu mua), không yếu thì None."""
+    names = {"^N225": "Nikkei", "1306.T": "TOPIX", "^GSPC": "S&P 500"}
+    for t in (("^N225", "1306.T") if market == "JP" else ("^GSPC",) if market == "US" else ()):
+        d = data.get(t)
+        if d is None or len(d) < 80:
+            continue
+        w = d.close.resample("W-FRI").last().dropna()
+        if len(w) >= 14 and w.iloc[-1] < w.rolling(13).mean().iloc[-1]:
+            return names[t]
+    return None
+
+
+WEAK_PENALTY = 10  # điểm trừ cho tín hiệu mua khi thị trường chung yếu
+
+
 # ---------- database ----------
 def load_state():
     return P.load_state(STATE_FILE)
@@ -341,7 +358,7 @@ def recently(alerted, key, day):
     return bool(last and (day - dt.date.fromisoformat(last)).days < CFG.get("alert_cooldown_days", 7))
 
 
-def analyze_one(code, name, d0, reg, mk, state, mode):
+def analyze_one(code, name, d0, reg, mk, state, mode, weak=None):
     d = I.add_all(d0, CFG)
     need = ["MA5", "MA25", "MA75", "RCI9", "RCI13", "RCI26", "PDI", "MDI", "ADX", "ATR", "VR"]
     if d.iloc[-1][need].isna().any():
@@ -349,10 +366,14 @@ def analyze_one(code, name, d0, reg, mk, state, mode):
         return None
     st = E.structure(d, CFG)
     total, pts, why = E.score(d, st, reg, CFG)
+    if weak:  # thị trường chung dưới MA13 週足: bắt đáy dễ sai → hạ điểm
+        total = max(0, total - WEAK_PENALTY)
     rk = E.risk(d, st, CFG, mk)
     prev = state.get(code, {})
     ps = prev.get("state", "NORMAL")
     new, warn = E.setup(d, st, total, rk, CFG, ps)
+    if weak:
+        warn.insert(0, f"{weak} 週足 dưới MA13 → đã hạ {WEAK_PENALTY} điểm tín hiệu mua")
     if code in CFG["leveraged"]:
         warn.append("ETF đòn bẩy 3x: biến động gấp ~3 lần, hao mòn khi đi ngang")
     L, day = d.iloc[-1], d.iloc[-1].name.date()
@@ -370,9 +391,17 @@ def analyze_one(code, name, d0, reg, mk, state, mode):
     alerted = dict(prev.get("alerted", {}))
     rec["alerted"] = alerted
     pat = None
+    last = prev.get("last_alert")  # {"date", "score"} của lần cảnh báo gần nhất của mã này
+    if last:
+        rec["last_alert"] = last
+    quiet = bool(last) and (d.index.date > dt.date.fromisoformat(last["date"])).sum() < CFG.get("quiet_sessions", 3) \
+        and abs(total - last.get("score", total)) < CFG.get("quiet_break_score", 15)
     if mode == "scan":
         changed = new != ps and new in ALERT_STATES and not (recently(alerted, new, day) and new not in ("EXIT RISK", "TAKE PROFIT"))
         jump = new == ps and new in ALERT_STATES and abs(total - prev.get("score", 0)) >= CFG["score_change_alert"]
+        if quiet and new not in ("EXIT RISK", "TAKE PROFIT") and (changed or jump):
+            print(f"{code}: đã cảnh báo {last['date']}, im {CFG.get('quiet_sessions', 3)} phiên (điểm {last['score']}→{total})")
+            changed = jump = False
         if changed or jump:
             txt = alert_text(new, code, name, d, st, total, pts, why, warn, rk, reg, mk)
             if new in ENTRY_STATES + ("BOTTOM FORMING", "WATCH"):
@@ -383,16 +412,18 @@ def analyze_one(code, name, d0, reg, mk, state, mode):
                     SC.record(state, code, new, rp, str(day))
             send(txt)
             alerted[new] = str(day)
+            rec["last_alert"] = {"date": str(day), "score": total}
         pat = E.pattern(d, st, CFG) if new not in ("EXIT RISK", "EXIT WATCH") else None
         if pat:
             key = f"PATTERN {pat['grade']} {pat['status']}"
-            if not recently(alerted, key, day):
+            if not recently(alerted, key, day) and not quiet:
                 plx = E.entry_plan(d, st, CFG, mk, pat)
                 send(pattern_text(code, name, d, pat, total, reg, mk) + plan_text(plx, mk))
                 rp = next((p for p in plx["plans"] if plx["rec"] and p["name"].startswith(plx["rec"])), None)
                 if rp:
                     SC.record(state, code, f"PATTERN {pat['grade']}", rp, str(day))
                 alerted[key] = str(day)
+                rec["last_alert"] = {"date": str(day), "score": total}
         if code in CFG["positions"]:
             ex = E.exit_check(d, st, CFG)
             if ex and not recently(alerted, "HELD " + ex[0], day):
@@ -421,6 +452,9 @@ def run(mode, markets, data, send_summary=False):
         mk = CFG["markets"][m]
         idx = data.get(mk["index"]) if mk["index"] else None
         reg = regime(idx)
+        weak = weekly_weak(data, m)
+        if weak:
+            print(f"{m}: {weak} 週足 dưới MA13 → hạ {WEAK_PENALTY} điểm tín hiệu mua")
         if mode == "scan" and idx is not None and not OFFLINE:
             lag = (today - idx.index[-1].date()).days
             if lag > (0 if m == "JP" else 1):
@@ -436,7 +470,7 @@ def run(mode, markets, data, send_summary=False):
             ok, why = passes_filters(code, d0, mk)
             if not ok:
                 print(f"{code}: bỏ qua — {why}"); continue
-            r = analyze_one(code, name, d0, reg, mk, state, mode)
+            r = analyze_one(code, name, d0, reg, mk, state, mode, weak)
             if r:
                 rows.append((r[0], code, name, r[1], r[2]))
         summary.append((m, mk, reg, rows))
@@ -569,6 +603,28 @@ def mark_slot(mode, slot, now):
     save_state(s)
 
 
+SLOT_VI = {"brief jp-pre": "trước giờ mở cửa Nhật", "brief jp-mid": "nghỉ trưa Nhật", "close JP": "sau giờ đóng cửa Nhật",
+           "brief us-pre": "trước giờ mở cửa Mỹ", "close us-close": "sau giờ đóng cửa Mỹ"}
+
+
+def warn_missed(now, st):
+    """Mốc chính đã quá hạn chạy bù mà vẫn chưa gửi → báo 1 dòng (mỗi mốc 1 lần/ngày)."""
+    if not os.getenv("TELEGRAM_TOKEN", "").strip():
+        return
+    warned = st.setdefault("_meta", {}).setdefault("warned", {})
+    # mốc hôm nay + bản tin trước giờ Mỹ của tối hôm qua (hạn 23:59, kiểm tra sau nửa đêm)
+    cands = key_slots(now) + [x for x in key_slots(now - dt.timedelta(days=1)) if x[1].startswith("us-pre")]
+    for mode, slot, due, deadline, open_ in cands:
+        k = slot_key(mode, slot)
+        day = str(slot_day(slot, now))
+        if open_ and deadline < now <= deadline + dt.timedelta(hours=4) and not slot_done(mode, slot, now) \
+                and warned.get(k) != day:
+            send(f"⚠️ Bản tin {SLOT_VI.get(k, k)} ({due:%H:%M} ngày {slot_day(slot, now):%d/%m}) chưa gửi được. "
+                 f"Mình đã thử chạy bù tới {deadline:%H:%M} nhưng không thành. Các báo động khác vẫn chạy.", ring=False)
+            warned[k] = day
+            save_state(st)
+
+
 def catch_up(now):
     st = load_state()
     if "slots" not in st.get("_meta", {}):
@@ -579,6 +635,7 @@ def catch_up(now):
             save_state(st)
             print("chạy bù: khởi tạo, coi các mốc đã qua hôm nay là đã chạy")
         return
+    warn_missed(now, st)
     for mode, slot, due, deadline, open_ in key_slots(now):
         if open_ and due + dt.timedelta(minutes=CATCHUP_GRACE) <= now <= deadline and not slot_done(mode, slot, now):
             print(f"⏪ CHẠY BÙ: {mode} {slot} (hẹn {due:%H:%M}, cron chưa chạy)")
@@ -659,7 +716,7 @@ def dispatch(mode, slot, now, args):
         state = load_state()
         SC.evaluate(state, data)
         bt = SC.backtest(CFG, data, I, E)
-        send(SC.weekly_text(state, bt))
+        send(SC.weekly_text(state, bt, SC.followup(state, data)))
         save_state(state)
         return
     if mode == "brief":
@@ -681,6 +738,8 @@ def dispatch(mode, slot, now, args):
         markets = ["US", "CMDTY"]
     tickers = [t for m in markets for t in CFG["watchlist"][m]]
     tickers += [CFG["markets"][m]["index"] for m in markets if CFG["markets"][m]["index"]]
+    if "JP" in markets:
+        tickers.append("1306.T")  # TOPIX (ETF) cho bộ lọc thị trường chung
     data = load(tickers)
     if mode == "close":
         run("scan", markets, data, send_summary=True)

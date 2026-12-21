@@ -112,7 +112,49 @@ LABEL_VI = {"PATTERN A": "⭐⭐ Mô hình đẹp A", "PATTERN B": "⭐ Mô hìn
             "EARLY ENTRY": "🟡 Có thể mua sớm", "CONFIRMED ENTRY": "🟢 Tín hiệu mua rõ", "BREAKOUT": "🚀 Vượt đỉnh"}
 
 
-def weekly_text(state, bt):
+def followup(state, data, today=None):
+    """Cảnh báo đảo chiều đã gửi: giá sau 5 và 20 phiên so với giá lúc báo (đúng = giá cao hơn)."""
+    today = today or dt.date.today()
+    rows = []
+    for s in meta(state).get("signals", []):
+        day = dt.date.fromisoformat(s["date"])
+        if not 5 <= (today - day).days <= 40 or s["code"] not in data:
+            continue
+        df = data[s["code"]]
+        base = df[df.index.date <= day]
+        after = df[df.index.date > day]
+        if base.empty or len(after) < 5:
+            continue
+        c0 = base.close.iloc[-1]
+        r5 = (after.close.iloc[4] / c0 - 1) * 100
+        r20 = (after.close.iloc[19] / c0 - 1) * 100 if len(after) >= 20 else None
+        rows.append({"code": s["code"], "label": s["label"], "date": s["date"], "r5": r5, "r20": r20,
+                     "new5": (today - day).days <= 12, "new20": r20 is not None and len(after) < 25})
+    return rows
+
+
+def followup_lines(rows):
+    if not rows:
+        return []
+    out = ["", "🎯 CẢNH BÁO ĐẢO CHIỀU: ĐÚNG HAY SAI? (đúng = giá cao hơn lúc báo)"]
+    for key, n, flag in (("r5", 5, "new5"), ("r20", 20, "new20")):
+        sel = [r for r in rows if r[flag] and r[key] is not None]
+        if not sel:
+            continue
+        ok = sum(1 for r in sel if r[key] > 0)
+        out.append(f"Sau {n} phiên ({len(sel)} cảnh báo): đúng {ok}/{len(sel)}, TB {sum(r[key] for r in sel) / len(sel):+.1f}%")
+        for r in sel[:8]:
+            out.append(f"  {'✅' if r[key] > 0 else '❌'} {r['code'].replace('.T', '')} {LABEL_VI.get(r['label'], r['label'])} "
+                       f"({r['date'][8:10]}/{r['date'][5:7]}): {r[key]:+.1f}%")
+    allr = [r for r in rows if r["r5"] is not None]
+    if allr:
+        out.append(f"40 ngày gần đây: sau 5 phiên đúng {sum(r['r5'] > 0 for r in allr)}/{len(allr)}"
+                   + (lambda x: f" · sau 20 phiên đúng {sum(r['r20'] > 0 for r in x)}/{len(x)}" if x else "")(
+                       [r for r in allr if r["r20"] is not None]))
+    return out
+
+
+def weekly_text(state, bt, follow=None):
     sig = meta(state).get("signals", [])
     today = dt.date.today()
     week = [s for s in sig if s.get("closed") and (today - dt.date.fromisoformat(s["closed"])).days <= 7]
@@ -143,6 +185,7 @@ def weekly_text(state, bt):
             if st:
                 verdict = "tốt 👍" if st[2] > 0.2 else "tạm được" if st[2] > 0 else "chưa hiệu quả 👎"
                 out.append(f"• {LABEL_VI[lab]}: {st[0]} lần · chạm chốt lời {st[1]:.0f}% · lời TB {st[2]:+.2f}R → {verdict}")
+    out += followup_lines(follow or [])
     out += ["", "R = lời/lỗ tính theo số lần rủi ro (−1R = mất đúng mức cắt lỗ; +2R = lời gấp đôi rủi ro).",
             "Kết quả quá khứ không đảm bảo tương lai."]
     return "\n".join(out)

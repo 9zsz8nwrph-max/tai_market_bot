@@ -116,8 +116,13 @@ def analyze(code, data, idx, inf=None):
     st = E.structure(d, CFG)
     reg = M.regime(idx)
     total, pts, why = E.score(d, st, reg, CFG)
+    weak = M.weekly_weak(data, "JP" if code.endswith(".T") else "US")
+    if weak:  # cùng bộ lọc thị trường chung như bot radar
+        total = max(0, total - M.WEAK_PENALTY)
     rk = E.risk(d, st, CFG, mk)
     state, warn = E.setup(d, st, total, rk, CFG, "NORMAL")
+    if weak:
+        warn.insert(0, f"{weak} 週足 dưới MA13 → đã hạ {M.WEAK_PENALTY} điểm tín hiệu mua")
     plan = E.entry_plan(d, st, CFG, mk)
     w = d0.resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
     m = d0.resample("ME").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
@@ -408,7 +413,7 @@ def run(text):
         # so với mã cùng ngành trong watchlist
         pc = peers(main_a["code"], main_i, cache)
         if pc:
-            pdata = M.fetch_all(sorted(set(pc)), period="5y")
+            pdata = {**data, **M.fetch_all(sorted(set(pc)), period="5y")}
             idx = data.get("^N225" if main_a["code"].endswith(".T") else "^GSPC")
             for c in pc:
                 a = analyze(c, pdata, idx)

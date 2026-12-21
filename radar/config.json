@@ -134,6 +134,8 @@
   "score_change_alert": 10,
   "summary_top": 10,
   "alert_cooldown_days": 7,
+  "quiet_sessions": 3,
+  "quiet_break_score": 15,
   "pattern": {
     "rci_short": 9,
     "rci_long": 13,
