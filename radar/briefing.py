@@ -36,10 +36,40 @@ def line(name, df, nd=2):
 _TR_BLOCKED = False  # Google chặn (429) → bỏ dịch trong phần còn lại của lần chạy, không gọi dồn thêm
 
 
+def _mymemory(t, src):
+    """Dịch dự phòng qua MyMemory (miễn phí) khi Google chặn máy chủ GitHub (429)."""
+    import requests
+    r = requests.get("https://api.mymemory.translated.net/get", params={"q": t[:450], "langpair": f"{src}|vi"}, timeout=15)
+    r.raise_for_status()
+    j = r.json()
+    out = (j.get("responseData") or {}).get("translatedText") or ""
+    if j.get("responseStatus") not in (200, "200") or not out or "MYMEMORY WARNING" in out.upper():
+        raise RuntimeError(str(j.get("responseDetails"))[:80])
+    return out.strip()
+
+
+def _fallback_vi(titles, src):
+    """Google lỗi → dịch từng tiêu đề qua MyMemory; tiêu đề nào vẫn lỗi thì giữ nguyên bản gốc."""
+    out, fails = [], 0
+    for t in titles:
+        if fails >= 3:  # MyMemory cũng hết hạn mức → thôi, giữ bản gốc
+            out.append(t)
+            continue
+        try:
+            out.append(_mymemory(t, src) or t)
+        except Exception as e:
+            fails += 1
+            print("dịch dự phòng lỗi:", str(e)[:80])
+            out.append(t)
+    return out
+
+
 def translate_vi(titles, src="ja"):
     global _TR_BLOCKED
-    if not titles or _TR_BLOCKED:
+    if not titles:
         return titles
+    if _TR_BLOCKED:
+        return _fallback_vi(titles, src)
     import requests, time
     joined = "\n".join(titles)
     for attempt in range(2):  # 429 thường hết sau vài giây → thử lại 1 lần
@@ -51,15 +81,15 @@ def translate_vi(titles, src="ja"):
                 continue
             r.raise_for_status()
             out = "".join(seg[0] for seg in r.json()[0] if seg and seg[0]).split("\n")
-            return [o.strip() or t for o, t in zip(out, titles)] if len(out) == len(titles) else titles
+            return [o.strip() or t for o, t in zip(out, titles)] if len(out) == len(titles) else _fallback_vi(titles, src)
         except Exception as e:
             if getattr(getattr(e, "response", None), "status_code", None) == 429:
                 _TR_BLOCKED = True
-                print("dịch lỗi: Google chặn tạm (429) → giữ nguyên bản gốc cho phần còn lại của lượt này")
+                print("dịch lỗi: Google chặn tạm (429) → chuyển sang MyMemory cho phần còn lại của lượt này")
             else:
                 print("dịch lỗi:", str(e)[:120])
-            return titles
-    return titles
+            return _fallback_vi(titles, src)
+    return _fallback_vi(titles, src)
 
 
 # ---------- tin tức: Google News RSS (miễn phí, không cần khóa API) ----------
