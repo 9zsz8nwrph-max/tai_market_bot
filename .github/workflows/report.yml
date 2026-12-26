@@ -8,11 +8,17 @@ on:
       text:
         description: "Nội dung gửi"
         default: "test"
+      text_ja:
+        description: "Bản tiếng Nhật cho bạn bè (để trống: không gửi bạn bè)"
+        default: ""
 permissions:
   contents: read
 jobs:
   send:
     runs-on: ubuntu-latest
+    env:
+      SUBS_URL: ${{ secrets.NEWS_SUBS_URL }}
+      TEXT_JA: ${{ github.event.client_payload.text_ja || github.event.inputs.text_ja }}
     steps:
       - name: Gửi bot tin tức
         env:
@@ -37,3 +43,19 @@ jobs:
                                            headers={"content-type": "application/json"})
               print("Telegram:", urllib.request.urlopen(req).status)
           PY
+
+      # Bạn bè (tiếng Nhật): phần chung + danh mục riêng từng người. Lỗi ở đây không ảnh hưởng tin gửi anh ở trên.
+      - uses: actions/checkout@v4
+        if: env.SUBS_URL != '' && env.TEXT_JA != ''
+      - uses: actions/setup-python@v5
+        if: env.SUBS_URL != '' && env.TEXT_JA != ''
+        with: {python-version: "3.12"}
+      - name: Gửi bạn bè
+        if: env.SUBS_URL != '' && env.TEXT_JA != ''
+        continue-on-error: true
+        env:
+          SUBS_KEY: ${{ secrets.NEWS_SUBS_KEY }}
+          NEWS_TELEGRAM_TOKEN: ${{ secrets.NEWS_TELEGRAM_TOKEN || secrets.TAI_NEWS_RADAR_BOT }}
+        run: |
+          pip install -q yfinance pandas requests
+          cd radar && python news_subs.py

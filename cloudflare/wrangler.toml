@@ -12,3 +12,13 @@ enabled = true
 # Canh gác: 10:15–23:15 JST thứ Hai–thứ Sáu, mỗi giờ (giờ UTC)
 [triggers]
 crons = ["15 1-14 * * 1-5"]
+
+# Danh sách bạn bè dùng bot tin tức + danh mục riêng của từng người (không lưu trong repo công khai)
+[[kv_namespaces]]
+binding = "SUBS"
+id = "4986ff92315747e2bd0a106816f5ed51"
+
+# Bản xem trước (preview) của pull request dùng KV riêng, không đụng danh sách bạn bè thật
+[[previews.kv_namespaces]]
+binding = "SUBS"
+id = "287191cf05d244e58a37d649d6aaabe7"
